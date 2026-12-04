@@ -165,3 +165,11 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
 - Temuan: ComfyUI template tidak menyala jika `COMFYUI_PASSWORD` kosong/< 12 karakter. Skrip kini mendeteksi `/workspace/runpod-slim/ComfyUI` dan menyalin dari `/opt/comfyui-baked` bila belum ada.
 - Pod dihapus setelah uji (tanpa network volume).
 - Uji ulang (pod ke-2, password ComfyUI ≥ 12 karakter): ComfyUI menyala; `bash setup_lucy.sh semua` SELESAI 13 menit, semua file terunduh (models 66 GB, 13 custom node). Pod dihapus setelah uji.
+
+## 2026-12-04 (21.00) — Uji produksi pertama di RunPod (RTX A6000, A40 habis)
+- Gambar A — SDXL RealVisXL + LoRA Lucy v3 + ReActor (inswapper + GFPGAN 0.35): ±40 dtk/gambar, skor ArcFace 0,78–0,79.
+- Gambar B — FLUX dev fp8 + PuLID 0.9.1 (weight 0.95): ±60 dtk/gambar.
+- Video C — Wan 2.2 I2V 14B fp8 + LoRA Lightx2v 4 langkah, 480×832, 81 frame (5 dtk): 112 dtk.
+- Workflow: `runpod/workflows/uji_lucy.py` (kirim workflow API ke ComfyUI, otomatis isi default node). Skor: `tools/skor_wajah.py`.
+- Perbaikan skrip setup: paket node dipasang ke Python ComfyUI (/usr/bin/python3.12, bukan venv terminal), + facenet-pytorch --no-deps, pykalman, EVA-CLIP diunduh langsung (unduhan xet macet), tambalan PuLID untuk ComfyUI 0.45, restart ComfyUI otomatis di akhir.
+- Upload LoRA privat ke pod: lewat Jupyter (dipotong 3,6 MB), cek sha256 cocok. LoRA/foto TIDAK masuk GitHub.

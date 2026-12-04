@@ -23,6 +23,10 @@ if [ -z "$COMFY" ]; then
   COMFY="${COMFY:-/workspace/ComfyUI}"
 fi
 M="$COMFY/models"
+# Python yang dipakai ComfyUI. Template runpod-slim menjalankan ComfyUI dengan /usr/bin/python3.12
+# (BUKAN venv yang aktif di terminal), jadi paket node harus dipasang ke sana.
+if [ -d /opt/comfyui-baked ] && [ -x /usr/bin/python3.12 ]; then PY=/usr/bin/python3.12; else PY=$(command -v python3); fi
+PIP="$PY -m pip"
 GAGAL=()
 mulai=$(date +%s)
 
@@ -47,7 +51,7 @@ log "1/5 ComfyUI ($COMFY)"
 command -v aria2c >/dev/null || (apt-get update -qq && apt-get install -y -qq aria2 >/dev/null) || true
 if [ ! -d "$COMFY" ]; then
   git clone -q https://github.com/comfyanonymous/ComfyUI "$COMFY"
-  pip install -q -r "$COMFY/requirements.txt"
+  $PIP install -q -r "$COMFY/requirements.txt"
 fi
 
 # ---------- 2. Custom nodes ----------
@@ -55,7 +59,7 @@ log "2/5 Custom nodes"
 cd "$COMFY/custom_nodes"
 node(){ local repo="$1"; local d; d=$(basename "$repo")
   [ -d "$d" ] || git clone -q --depth 1 "https://github.com/$repo" "$d"
-  [ -f "$d/requirements.txt" ] && pip install -q -r "$d/requirements.txt" >/dev/null 2>&1 || true; }
+  [ -f "$d/requirements.txt" ] && $PIP install -q -r "$d/requirements.txt" >/dev/null 2>&1 || true; }
 node ltdrdata/ComfyUI-Manager
 node kijai/ComfyUI-KJNodes
 node rgthree/rgthree-comfy
@@ -68,12 +72,16 @@ if [ "$MODE" != "video" ]; then
   node ltdrdata/ComfyUI-Impact-Pack             # FaceDetailer
   node ltdrdata/ComfyUI-Impact-Subpack
   node Gourieff/ComfyUI-ReActor                 # tukar wajah + restore
+  # Tambalan: PuLID_Flux_ll belum cocok dengan ComfyUI >= 0.45 (argumen timestep_zero_index)
+  grep -q 'attn_mask: Tensor = None, \*\*kwargs' ComfyUI_PuLID_Flux_ll/PulidFluxHook.py 2>/dev/null || \
+    sed -i 's/^\(    attn_mask: Tensor = None,\)$/\1 **kwargs,/' ComfyUI_PuLID_Flux_ll/PulidFluxHook.py 2>/dev/null || true
 fi
 if [ "$MODE" != "gambar" ]; then
   node Fannovel16/ComfyUI-Frame-Interpolation   # RIFE (gerak lebih mulus)
   node kijai/ComfyUI-LivePortraitKJ             # mikro-ekspresi
 fi
-pip install -q insightface onnxruntime-gpu facexlib >/dev/null 2>&1 || true
+$PIP install -q insightface onnxruntime-gpu facexlib pykalman >/dev/null 2>&1 || true
+$PIP install -q --no-deps facenet-pytorch >/dev/null 2>&1 || true   # PuLID FLUX; --no-deps agar torch tidak diturunkan
 
 # ---------- 3. Model gambar ----------
 if [ "$MODE" != "video" ]; then
@@ -88,6 +96,8 @@ if [ "$MODE" != "video" ]; then
   dl $HF/InstantX/InstantID/resolve/main/ControlNetModel/diffusion_pytorch_model.safetensors "$M/controlnet" instantid_controlnet.safetensors
   dl https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/inswapper_128.onnx "$M/insightface"
   dl https://github.com/TencentARC/GFPGAN/releases/download/v1.3.0/GFPGANv1.4.pth "$M/facerestore_models"
+  # EVA-CLIP untuk PuLID FLUX (kalau tidak, diunduh saat generate pertama & bikin lama)
+  dl $HF/QuanSun/EVA-CLIP/resolve/main/EVA02_CLIP_L_336_psz14_s6B.pt "$M/clip"
   # antelopev2 (dibutuhkan InstantID/PuLID)
   if [ ! -f "$M/insightface/models/antelopev2/glintr100.onnx" ]; then
     for f in 1k3d68.onnx 2d106det.onnx genderage.onnx glintr100.onnx scrfd_10g_bnkps.onnx; do
@@ -122,6 +132,13 @@ if [ ${#GAGAL[@]} -gt 0 ]; then
   echo -e "\033[1;31m  GAGAL diunduh: ${GAGAL[*]}\033[0m  (laporkan ke Claude)"
 else
   echo "  Semua file terunduh."
+fi
+# Muat ulang ComfyUI agar node baru terbaca (template runpod-slim tidak me-restart otomatis)
+if pgrep -f "main.py --enable-manager" >/dev/null; then
+  log "Restart ComfyUI"
+  pkill -f "main.py --enable-manager"; sleep 3
+  (cd "$COMFY" && nohup $PY main.py --enable-manager --listen 127.0.0.1 --port 18188 > /workspace/comfy.log 2>&1 &)
+  echo "  Log: /workspace/comfy.log (cek baris IMPORT FAILED)"
 fi
 df -h /workspace | tail -1
 echo "  Jalankan / restart ComfyUI dari menu pod, lalu buka port 8188."
