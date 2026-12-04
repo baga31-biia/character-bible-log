@@ -149,3 +149,11 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
 1. Menoleh ke belakang lewat bahu kanan, lalu bahu kiri (satu per satu, tunggu instruksi user).
 2. Ekspresi: senyum, sedih ingin menangis, marah tegas, terkejut.
 3. Kumpulkan 15–25 gambar terkunci → latih LoRA karakter.
+
+## 2026-12-04 — Pindah ke RunPod (persiapan)
+- Kaggle T4: LoRA v3 SDXL (15 foto satu versi wajah) skor 0,32–0,57; FaceID Plus v2 menaikkan ke 0,50–0,69; OpenPose/InstantID gagal karena VRAM T4.
+- Gemini (generate/edit) 0,60–0,62 → kalah dari Copilot (0,70–0,80).
+- **Kunci wajah lokal** (inswapper + GFPGAN 0,35 + kembalikan tekstur asli, profil dilewati): 0,60→0,87–0,90. Dipakai di laptop user (Python 3.12 via uv).
+- Lembar karakter Lucy (tanpa hijab) dirakit per sudut, bukan generate sekali jadi.
+- Keputusan: RunPod Community Cloud RTX 4090, budget ±Rp50rb/minggu, tanpa network volume, setup ulang tiap sesi (`runpod/setup_lucy.sh`).
+- Sesi pertama malam ini: uji FLUX/SDXL + pengunci wajah dan 1 video Wan 2.2; workflow yang lolos disimpan di `runpod/workflows/`.
