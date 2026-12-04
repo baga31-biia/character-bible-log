@@ -194,3 +194,14 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
 - "Rotate 90 degrees" kadang memutar FRAME (gambar miring). Ganti prompt: "Turn the camera to a side view from her right/left side.
   Keep the image upright" → tegak.
 - Waktu ±45 dtk/gambar di A40. Sesi ±1,5 jam, biaya ±$0,70. Hasil di laptop: Downloads\LUCY_turnaround_1anchor.zip.
+
+## PR untuk 2026-12-05 (dari user)
+1. Perbaikan turnaround:
+   - sudut kanan 90° harus berlawanan dengan kiri (sekarang sama; pakai cek arah hadap, atau flip/prompt eksplisit);
+   - sudut atas: dada mengecil dan celana jadi hitam (pakai high angle ringan + kunci warna celana);
+   - bokong lebih berisi dan naik;
+   - ekspresi serius dengan dahi berkerut;
+   - full body sudut samping: proporsi dada sama dengan tampak depan, sedikit berisi dan bulat;
+   - tambah tahap penajam wajah untuk full body (disetujui).
+2. Web sederhana (upload gambar + kotak prompt) dengan mesin tetap ComfyUI. Kalau tidak bisa: latih user memakai workflow ComfyUI dengan cepat.
+3. Setelah itu: uji produk + video berbicara/bersuara.
