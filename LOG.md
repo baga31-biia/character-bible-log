@@ -180,3 +180,12 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
   Lucy + produk + tempat) → 4 variasi → Lucy Face Select (skor ArcFace, batas 0,80) → simpan.
 - VIDEO: gambar awal (hasil FOTO) + deskripsi produk terkunci → prompt gerak → Wan 2.2 3 tahap → RIFE 32 fps.
 - Kode: `comfyui_lucy/` (node), `runpod/workflows/lucy_pipeline.py`, `runpod/unduh_edit.py`. BELUM DIUJI di pod.
+
+## 2026-12-04 (22.30) — ROMBAK: turnaround dari 1 anchor (template Hearmeman qwen v18, A40)
+- Mesin: Qwen-Image-Edit-2511 (int8) + LoRA MultiAngle + Lightning 8 langkah, memakai workflow MultiAngle Hearmeman
+  yang dikonversi ke format API (`lucy_api_Qwen_MultiAngle_image_edit.json` di pod).
+- MASALAH: semua hasil hitam karena ComfyUI dijalankan dengan `--use-sage-attention` (Qwen + sage di A40).
+  SOLUSI: restart ComfyUI tanpa flag itu: `python3 /ComfyUI/main.py --listen --enable-cors-header '*'`.
+- Uji sudut kiri 45°: identik dengan anchor (skor ArcFace 0,80).
+- Skrip: `runpod/workflows/lucy_turnaround.py` (sudut, ekspresi, full body + acuan badan, sudut full body, pose; 2 seed/shot,
+  pilih skor tertinggi) dan `lucy_sheet.py` (susun character sheet).
