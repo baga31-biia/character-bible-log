@@ -49,6 +49,8 @@ def jalankan(nama, wf, batas=1800):
     wf = lengkapi(wf)
     os.makedirs(f"{LUCY}/hasil", exist_ok=True)
     json.dump(wf, open(f"{LUCY}/hasil/{nama}_workflow_api.json", "w"), indent=1)
+    os.makedirs(f"{COMFY}/user/default/workflows", exist_ok=True)
+    json.dump(wf, open(f"{COMFY}/user/default/workflows/Lucy_{nama}_api.json", "w"), indent=1)
     t0 = time.time()
     pid = post("/prompt", {"prompt": wf})["prompt_id"]
     print(f"[{nama}] antre {pid}")
@@ -85,7 +87,10 @@ POS_SDXL = ("lcyvx woman, three-quarter view turned to the right, soft natural s
             "long dark hair, wearing a cream knit cardigan over a white t-shirt, standing in a cozy minimalist "
             "Indonesian coffee shop, warm afternoon window light, casual phone photo, natural skin texture, "
             "visible pores, realistic eyes")
-POS_FLUX = ("candid smartphone photo of a young Indonesian woman with long dark hair, three-quarter view, "
+HAIR = ("shoulder-to-chest length layered hair in warm dark chocolate brown with subtle lighter brown highlights, "
+        "soft side part slightly off-center, natural volume at the crown, ends softly curving inward, "
+        "a few loose face-framing strands, not black, not center part, not sleek straight")
+POS_FLUX = ("candid smartphone photo of a young Indonesian woman with " + HAIR + ", three-quarter view, "
             "soft natural smile looking at the camera, wearing a cream knit cardigan over a white t-shirt, "
             "standing in a cozy minimalist Indonesian coffee shop, warm afternoon window light, natural skin "
             "texture with visible pores, realistic eyes, no makeup look")
@@ -150,9 +155,10 @@ def wf_video(gambar_awal):
     W = 480; H = 832; FRAMES = 81
     lora_h = sorted(glob.glob(f"{COMFY}/models/loras/*I2V*HIGH*"))[0].split("/")[-1]
     lora_l = sorted(glob.glob(f"{COMFY}/models/loras/*I2V*LOW*"))[0].split("/")[-1]
-    pos = ("the young woman smiles softly at the camera, then turns her head slightly and tucks her hair behind "
-           "her ear, natural blinking, subtle breathing, gentle handheld phone camera movement, realistic")
-    neg = "distorted face, morphing, extra fingers, blurry, flicker, static image, text, watermark"
+    pos = ("the young woman talks cheerfully to the camera at a normal lively pace, quick natural head turns, "
+           "she tucks her hair behind her ear, expressive eyebrows, natural blinking, real-time speed, "
+           "handheld phone camera with slight natural shake, realistic")
+    neg = "slow motion, distorted face, morphing, extra fingers, blurry, flicker, static image, text, watermark"
     wf = {
       "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "weight_dtype": "default"}},
       "2": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors", "weight_dtype": "default"}},
@@ -167,28 +173,39 @@ def wf_video(gambar_awal):
       "11": {"class_type": "LoadImage", "inputs": {"image": gambar_awal}},
       "12": {"class_type": "WanImageToVideo", "inputs": {"positive": ["9", 0], "negative": ["10", 0], "vae": ["8", 0],
              "start_image": ["11", 0], "width": W, "height": H, "length": FRAMES, "batch_size": 1}},
-      "13": {"class_type": "KSamplerAdvanced", "inputs": {"model": ["5", 0], "positive": ["12", 0], "negative": ["12", 1],
-             "latent_image": ["12", 2], "add_noise": "enable", "noise_seed": SEED, "steps": 4, "cfg": 1.0,
+      "30": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 5.0}},
+      # tahap 1: high-noise TANPA Lightning, cfg 3.5 -> gerak lebih hidup
+      "13": {"class_type": "KSamplerAdvanced", "inputs": {"model": ["30", 0], "positive": ["12", 0], "negative": ["12", 1],
+             "latent_image": ["12", 2], "add_noise": "enable", "noise_seed": SEED, "steps": 8, "cfg": 3.5,
              "sampler_name": "euler", "scheduler": "simple", "start_at_step": 0, "end_at_step": 2,
              "return_with_leftover_noise": "enable"}},
+      # tahap 2: high-noise + Lightning
+      "31": {"class_type": "KSamplerAdvanced", "inputs": {"model": ["5", 0], "positive": ["12", 0], "negative": ["12", 1],
+             "latent_image": ["13", 0], "add_noise": "disable", "noise_seed": SEED, "steps": 8, "cfg": 1.0,
+             "sampler_name": "euler", "scheduler": "simple", "start_at_step": 2, "end_at_step": 4,
+             "return_with_leftover_noise": "enable"}},
+      # tahap 3: low-noise + Lightning (detail)
       "14": {"class_type": "KSamplerAdvanced", "inputs": {"model": ["6", 0], "positive": ["12", 0], "negative": ["12", 1],
-             "latent_image": ["13", 0], "add_noise": "disable", "noise_seed": SEED, "steps": 4, "cfg": 1.0,
-             "sampler_name": "euler", "scheduler": "simple", "start_at_step": 2, "end_at_step": 10000,
+             "latent_image": ["31", 0], "add_noise": "disable", "noise_seed": SEED, "steps": 8, "cfg": 1.0,
+             "sampler_name": "euler", "scheduler": "simple", "start_at_step": 4, "end_at_step": 10000,
              "return_with_leftover_noise": "disable"}},
       "15": {"class_type": "VAEDecode", "inputs": {"samples": ["14", 0], "vae": ["8", 0]}},
     }
+    gambar = ["15", 0]; fps = 16
+    if "RIFE VFI" in INFO:   # tambah frame 2x -> 32 fps, gerak lebih halus
+        wf["18"] = {"class_type": "RIFE VFI", "inputs": {"frames": ["15", 0], "multiplier": 2}}
+        gambar = ["18", 0]; fps = 32
     if "CreateVideo" in INFO and "SaveVideo" in INFO:
-        wf["16"] = {"class_type": "CreateVideo", "inputs": {"images": ["15", 0], "fps": 16}}
+        wf["16"] = {"class_type": "CreateVideo", "inputs": {"images": gambar, "fps": fps}}
         wf["17"] = {"class_type": "SaveVideo", "inputs": {"video": ["16", 0], "filename_prefix": "video/C_wan22_lucy", "format": "mp4", "codec": "h264"}}
     else:
-        wf["17"] = {"class_type": "VHS_VideoCombine", "inputs": {"images": ["15", 0], "frame_rate": 16, "loop_count": 0,
+        wf["17"] = {"class_type": "VHS_VideoCombine", "inputs": {"images": gambar, "frame_rate": fps, "loop_count": 0,
                     "filename_prefix": "C_wan22_lucy", "format": "video/h264-mp4", "pingpong": False, "save_output": True}}
     return wf
 
 hasil = []
 if MODE in ("gambar", "semua"):
-    hasil += jalankan("A_sdxl", wf_sdxl())
-    hasil += jalankan("B_flux", wf_flux())
+    hasil += jalankan("B_flux", wf_flux())   # jalur utama gambar (SDXL+ReActor tidak dipakai lagi)
 if MODE in ("video", "semua"):
     awal = salin_input(f"{LUCY}/acuan/GAYA_jalan_kota_senyum.png")
     hasil += jalankan("C_video", wf_video(awal), batas=2400)
