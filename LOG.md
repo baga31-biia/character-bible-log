@@ -173,3 +173,10 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
 - Workflow: `runpod/workflows/uji_lucy.py` (kirim workflow API ke ComfyUI, otomatis isi default node). Skor: `tools/skor_wajah.py`.
 - Perbaikan skrip setup: paket node dipasang ke Python ComfyUI (/usr/bin/python3.12, bukan venv terminal), + facenet-pytorch --no-deps, pykalman, EVA-CLIP diunduh langsung (unduhan xet macet), tambalan PuLID untuk ComfyUI 0.45, restart ComfyUI otomatis di akhir.
 - Upload LoRA privat ke pod: lewat Jupyter (dipotong 3,6 MB), cek sha256 cocok. LoRA/foto TIDAK masuk GitHub.
+
+## 2026-12-04 (21.45) — Rancangan pipeline "upload + prompt" (disetujui user)
+- FOTO: Lucy Describe (Qwen2.5-VL, image-to-text, deskripsi DIKUNCI per orang/produk/tempat) → Lucy Prompt Builder
+  (permintaan singkat Indonesia → prompt Inggris; hanya bagian yang diminta yang berubah) → Qwen-Image-Edit (multi gambar:
+  Lucy + produk + tempat) → 4 variasi → Lucy Face Select (skor ArcFace, batas 0,80) → simpan.
+- VIDEO: gambar awal (hasil FOTO) + deskripsi produk terkunci → prompt gerak → Wan 2.2 3 tahap → RIFE 32 fps.
+- Kode: `comfyui_lucy/` (node), `runpod/workflows/lucy_pipeline.py`, `runpod/unduh_edit.py`. BELUM DIUJI di pod.

@@ -106,6 +106,17 @@ if [ "$MODE" != "video" ]; then
   fi
 fi
 
+# ---------- 3b. Pipeline edit (Qwen-Image-Edit + VLM deskripsi) + node Lucy ----------
+if [ "$MODE" != "video" ]; then
+  log "3b/5 Qwen-Image-Edit + Qwen-VL (image-to-text) + node Lucy"
+  RAW=https://raw.githubusercontent.com/baga31-biia/character-bible-log/main
+  mkdir -p "$COMFY/custom_nodes/ComfyUI-Lucy"
+  wget -qO "$COMFY/custom_nodes/ComfyUI-Lucy/__init__.py" $RAW/comfyui_lucy/__init__.py || GAGAL+=("node-Lucy")
+  wget -qO /workspace/lucy_pipeline.py $RAW/runpod/workflows/lucy_pipeline.py || true
+  wget -qO /tmp/unduh_edit.py $RAW/runpod/unduh_edit.py && $PY /tmp/unduh_edit.py "$M" || GAGAL+=("qwen-edit/vlm")
+  $PIP install -q "qwen-vl-utils" accelerate >/dev/null 2>&1 || true
+fi
+
 # ---------- 4. Model video ----------
 if [ "$MODE" != "gambar" ]; then
   log "4/5 Model video: Wan 2.2 I2V 14B (fp8) + Lightning 4 langkah"
