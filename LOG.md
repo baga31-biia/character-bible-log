@@ -164,3 +164,4 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
 - Gagal (404): LoRA Wan2.2-Lightning lama → diganti ke `LoRAs/Wan22_Lightx2v/..._4step_lora_260412_rank_64_fp16`.
 - Temuan: ComfyUI template tidak menyala jika `COMFYUI_PASSWORD` kosong/< 12 karakter. Skrip kini mendeteksi `/workspace/runpod-slim/ComfyUI` dan menyalin dari `/opt/comfyui-baked` bila belum ada.
 - Pod dihapus setelah uji (tanpa network volume).
+- Uji ulang (pod ke-2, password ComfyUI ≥ 12 karakter): ComfyUI menyala; `bash setup_lucy.sh semua` SELESAI 13 menit, semua file terunduh (models 66 GB, 13 custom node). Pod dihapus setelah uji.
