@@ -14,8 +14,14 @@
 # =============================================================================
 set -u
 MODE="${1:-gambar}"
-COMFY="${COMFY:-/workspace/ComfyUI}"
-[ -d /ComfyUI ] && [ ! -d "$COMFY" ] && COMFY=/ComfyUI
+# Lokasi ComfyUI: template RunPod "ComfyUI" (runpod-slim) memakai /workspace/runpod-slim/ComfyUI.
+# Template itu HANYA menyalakan ComfyUI jika env COMFYUI_PASSWORD diisi minimal 12 karakter.
+COMFY="${COMFY:-}"
+if [ -z "$COMFY" ]; then
+  for d in /workspace/runpod-slim/ComfyUI /workspace/ComfyUI /ComfyUI; do [ -d "$d" ] && { COMFY=$d; break; }; done
+  [ -z "$COMFY" ] && [ -d /opt/comfyui-baked ] && { mkdir -p /workspace/runpod-slim; cp -a /opt/comfyui-baked /workspace/runpod-slim/ComfyUI; COMFY=/workspace/runpod-slim/ComfyUI; }
+  COMFY="${COMFY:-/workspace/ComfyUI}"
+fi
 M="$COMFY/models"
 GAGAL=()
 mulai=$(date +%s)
@@ -98,9 +104,9 @@ if [ "$MODE" != "gambar" ]; then
   dl $W/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors  "$M/diffusion_models"
   dl $W/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors              "$M/text_encoders"
   dl $W/vae/wan_2.1_vae.safetensors                                       "$M/vae"
-  K=$HF/Kijai/WanVideo_comfy/resolve/main/Wan22-Lightning
-  dl $K/Wan2.2-Lightning_I2V-A14B-4steps-lora_HIGH_fp16.safetensors       "$M/loras"
-  dl $K/Wan2.2-Lightning_I2V-A14B-4steps-lora_LOW_fp16.safetensors        "$M/loras"
+  K=$HF/Kijai/WanVideo_comfy/resolve/main/LoRAs/Wan22_Lightx2v
+  dl $K/Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_260412_rank_64_fp16.safetensors "$M/loras"
+  dl $K/Wan_2_2_I2V_A14B_LOW_lightx2v_4step_lora_260412_rank_64_fp16.safetensors  "$M/loras"
 fi
 
 # ---------- 5. Folder kerja Lucy ----------

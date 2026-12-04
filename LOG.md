@@ -157,3 +157,10 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
 - Lembar karakter Lucy (tanpa hijab) dirakit per sudut, bukan generate sekali jadi.
 - Keputusan: RunPod Community Cloud RTX 4090, budget ±Rp50rb/minggu, tanpa network volume, setup ulang tiap sesi (`runpod/setup_lucy.sh`).
 - Sesi pertama malam ini: uji FLUX/SDXL + pengunci wajah dan 1 video Wan 2.2; workflow yang lolos disimpan di `runpod/workflows/`.
+
+## 2026-12-04 (malam) — Uji pod pertama RunPod
+- Pod: Secure Cloud, 1× A40 48 GB, container disk 150 GB, $0,61/jam, template ComfyUI (runpod-slim).
+- Cek semua link model dari dalam pod: 19 file OK (FLUX fp8, RealVisXL, PuLID, FaceID, InstantID, inswapper, GFPGAN, antelopev2, Wan 2.2 I2V + umt5 + VAE).
+- Gagal (404): LoRA Wan2.2-Lightning lama → diganti ke `LoRAs/Wan22_Lightx2v/..._4step_lora_260412_rank_64_fp16`.
+- Temuan: ComfyUI template tidak menyala jika `COMFYUI_PASSWORD` kosong/< 12 karakter. Skrip kini mendeteksi `/workspace/runpod-slim/ComfyUI` dan menyalin dari `/opt/comfyui-baked` bila belum ada.
+- Pod dihapus setelah uji (tanpa network volume).
