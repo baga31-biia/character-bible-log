@@ -189,3 +189,8 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
 - Uji sudut kiri 45°: identik dengan anchor (skor ArcFace 0,80).
 - Skrip: `runpod/workflows/lucy_turnaround.py` (sudut, ekspresi, full body + acuan badan, sudut full body, pose; 2 seed/shot,
   pilih skor tertinggi) dan `lucy_sheet.py` (susun character sheet).
+- HASIL (25 gambar, 2 seed/shot): sudut wajah 0,52–0,90 (profil wajar lebih rendah), ekspresi 0,58–0,95, full body depan 0,80,
+  sudut full body & pose 0,34–0,62 (wajah kecil → skor ArcFace kurang akurat; visual tetap konsisten).
+- "Rotate 90 degrees" kadang memutar FRAME (gambar miring). Ganti prompt: "Turn the camera to a side view from her right/left side.
+  Keep the image upright" → tegak.
+- Waktu ±45 dtk/gambar di A40. Sesi ±1,5 jam, biaya ±$0,70. Hasil di laptop: Downloads\LUCY_turnaround_1anchor.zip.

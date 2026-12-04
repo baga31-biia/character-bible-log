@@ -95,7 +95,7 @@ SUDUT = [
     ("A01_kiri45", "将镜头向左旋转45度 (Rotate the camera 45 degrees to the left.)"),
     ("A02_kiri90", "将镜头向左旋转90度 (Rotate the camera 90 degrees to the left.)"),
     ("A03_kanan45", "将镜头向右旋转45度 (Rotate the camera 45 degrees to the right.)"),
-    ("A04_kanan90", "将镜头向右旋转90度 (Rotate the camera 90 degrees to the right.)"),
+    ("A04_kanan90", "将镜头转为侧面视角，从她的右侧拍摄 (Turn the camera to a side view from her right side.) Keep the image upright, no rotation of the frame."),
     ("A05_atas", "将镜头转为俯视 (Turn the camera to a high angle.)"),
     ("A06_bawah", "将镜头转为仰视 (Turn the camera to a low angle.)"),
     ("A07_closeup", "将镜头转为特写镜头 (Turn the camera to a close-up.)"),
@@ -138,7 +138,7 @@ if __name__ == "__main__":
         prev = sorted(glob.glob(f"{OUT}/C01_fullbody_depan_*.png")); full = prev[-1] if prev else None
     if full and "D" in a.tahap:
         F = masuk(full)
-        for nm, pr in [("D01_full_kiri45", SUDUT[0][1]), ("D02_full_kiri90", SUDUT[1][1]), ("D03_full_kanan45", SUDUT[2][1]),
+        for nm, pr in [("D01_full_kiri45", SUDUT[0][1]), ("D02_full_kiri90", "将镜头转为侧面视角，从她的左侧拍摄 (Turn the camera to a side view from her left side.) Keep the image upright, no rotation of the frame."), ("D03_full_kanan45", SUDUT[2][1]),
                        ("D04_full_kanan90", SUDUT[3][1]),
                        ("D05_full_belakang", "将镜头旋转180度，从背后拍摄 (Rotate the camera 180 degrees to view her from behind.)")]:
             hasil.append((nm,) + shot(nm, [F], pr, 896, 1600, a.n, angle=True, ref=ref))
