@@ -205,3 +205,20 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
    - tambah tahap penajam wajah untuk full body (disetujui).
 2. Web sederhana (upload gambar + kotak prompt) dengan mesin tetap ComfyUI. Kalau tidak bisa: latih user memakai workflow ComfyUI dengan cepat.
 3. Setelah itu: uji produk + video berbicara/bersuara.
+
+## 2026-12-05 — Perbaikan turnaround + Lucy Studio (web)
+- Pod lucy-studio (A40, template Hearmeman) + port 7860 untuk web. ComfyUI dijalankan ulang TANPA sage attention.
+- `lucy_turnaround.py`:
+  - cek arah hadap wajah (5 titik insightface) supaya kiri dan kanan tidak tertukar;
+  - prompt sudut samping "face points toward the LEFT/RIGHT edge";
+  - sudut atas dibuat ringan dan warna baju dikunci;
+  - ekspresi serius dengan dahi berkerut;
+  - blok BODY di full body;
+  - sudut full body memakai acuan badan 5 sudut sebagai gambar 2;
+  - penajam wajah (`--tahap T`);
+  - argumen `--hanya` untuk mengulang shot tertentu.
+- Hasil: kiri90 menghadap kiri 0,46; kanan90 menghadap kanan 0,52; atas 0,93; serius (dahi berkerut) 0,82; full body depan 0,82.
+- `lucy_web.py` (Gradio, port 7860):
+  - tab Foto: upload 3 gambar + prompt + mode (edit bebas / sudut kamera / ekspresi), jumlah variasi, ukuran, kunci wajah; hasil diurutkan berdasarkan skor;
+  - tab Turnaround: sekali klik, langsung menjadi character sheet.
+  - Uji Lucy di kafe Bandung: berhasil.
