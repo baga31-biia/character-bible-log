@@ -222,3 +222,9 @@ Pekerjaan dihentikan; lanjut malam ini. Notebook Kaggle: sel penjaga (heartbeat)
   - tab Foto: upload 3 gambar + prompt + mode (edit bebas / sudut kamera / ekspresi), jumlah variasi, ukuran, kunci wajah; hasil diurutkan berdasarkan skor;
   - tab Turnaround: sekali klik, langsung menjadi character sheet.
   - Uji Lucy di kafe Bandung: berhasil.
+
+## 2026-12-05 (13.30) — Koreksi user + aturan perbaikan
+- Sudut atas v2 ditolak (jadi foto depan). v3: perintah kamera atas asli + "tilts her head up and looks up into the camera"
+  + celana krem dan sepatu kets putih dikunci + bingkai seperti v1 + saring otomatis pitch (|pitch| >= 12°, perlu dicek arah tandanya di pod).
+- ATURAN dari user: percobaan 1 gagal lalu percobaan 2 berhasil → selesai; percobaan 2 lebih buruk dari percobaan 1 → kembali ke cara percobaan 1;
+  dua kali tidak sesuai → cari pendekatan lain.

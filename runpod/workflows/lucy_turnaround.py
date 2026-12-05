@@ -43,6 +43,15 @@ def arah(path):
     d = (hidung - mata) / lebar
     return "kiri" if d < -0.15 else ("kanan" if d > 0.15 else "depan")
 
+def dongak(path):
+    """True bila wajah menengadah (pitch dari landmark 3D insightface). Tanda pitch dicek & dicatat di log."""
+    f = FA.get(cv2.imread(path))
+    if not f: return None
+    x = max(f, key=lambda x: (x.bbox[2]-x.bbox[0])*(x.bbox[3]-x.bbox[1]))
+    pose = getattr(x, "pose", None)
+    if pose is None: return None
+    return float(pose[0])   # pitch (derajat)
+
 def lengkapi(wf):
     """Isi input wajib yang belum diisi dengan default dari ComfyUI (beda versi = beda input)."""
     for node in wf.values():
@@ -96,7 +105,13 @@ def shot(nama, images, prompt, w, h, n, angle=False, ref=None, hadap=None):
         p = edit(images, prompt, w, h, random.randint(1, 2**31), nama, angle)
         if not p: continue
         e = emb(p); s = -1.0 if e is None else float(e @ ref)
-        if hadap:
+        if hadap == "dongak":
+            pt = dongak(p); a = "dongak" if (pt is not None and abs(pt) >= 12) else f"datar({pt})"
+            print(f"  {nama} #{k+1}: skor {s:.2f} pitch {pt}")
+            if a != hadap:
+                if cadangan is None or s > cadangan[0]: cadangan = (s, p)
+                continue
+        elif hadap:
             a = arah(p); print(f"  {nama} #{k+1}: skor {s:.2f} hadap {a}")
             if a != hadap:
                 if cadangan is None or s > cadangan[0]: cadangan = (s, p)
@@ -150,7 +165,7 @@ SUDUT = [
     ("A02_kiri90", "将镜头转为侧面视角 (Turn the camera to a side view.) Her face points toward the LEFT edge of the image. Keep the image upright."),
     ("A03_kanan45", "将镜头向右旋转45度 (Rotate the camera 45 degrees to the right.)"),
     ("A04_kanan90", "将镜头转为侧面视角 (Turn the camera to a side view.) Her face points toward the RIGHT edge of the image. Keep the image upright."),
-    ("A05_atas", "将镜头稍微向上移动，轻微俯视 (Move the camera slightly up for a gentle high angle.) Keep her clothing colors exactly the same."),
+    ("A05_atas", "将镜头转为俯视 (Turn the camera to a high angle.) She tilts her head up and looks up directly into the camera above her. Keep her outfit exactly the same: navy turtleneck, cream beige trousers, white sneakers."),
     ("A06_bawah", "将镜头转为仰视 (Turn the camera to a low angle.)"),
     ("A07_closeup", "将镜头转为特写镜头 (Turn the camera to a close-up.)"),
 ]
@@ -181,7 +196,7 @@ if __name__ == "__main__":
     hasil = []
     if "A" in a.tahap:
         for nm, pr in SUDUT:
-            hd = {"A02_kiri90": "kiri", "A04_kanan90": "kanan"}.get(nm)
+            hd = {"A02_kiri90": "kiri", "A04_kanan90": "kanan", "A05_atas": "dongak"}.get(nm)
             hasil.append((nm,) + shot(nm, [W], pr, 1104, 1472, a.n, angle=True, ref=ref, hadap=hd))
     if "B" in a.tahap:
         for nm, pr in EKSPRESI: hasil.append((nm,) + shot(nm, [W], pr + " " + KEEP + " Same clothing, same background, same framing.", 1104, 1472, a.n, ref=ref))
