@@ -124,14 +124,22 @@ def deskripsi(path, fokus):
     return tanya("You write short factual reference descriptions for image generation. Only what is visible. English. "
                  "Labeled lines like 'HAIR: ...'. No opinions.", f"Describe {FOKUS[fokus]} 5-10 labeled lines.", [path], 350)
 
-def prompt_gambar(identitas, permintaan, desk_produk="", desk_tempat="", ada_produk=False, ada_tempat=False):
+def kalimat_kunci(kunci, idx_wajah):
+    return ("Keep the person from image 1 exactly identical: same face, same hair, same body proportions"
+            + (f"; image {idx_wajah} is a close-up of her face, match every facial feature exactly" if idx_wajah else "") + ". "
+            + (f"{kunci}. " if kunci else ""))
+
+def prompt_gambar(identitas, permintaan, desk_produk="", desk_tempat="", ada_produk=False, ada_tempat=False, kunci="", idx_wajah=0):
+    awal = kalimat_kunci(kunci, idx_wajah)
     aturan = ("You write ONE prompt in English for an image-EDIT model. Image 1 is the character"
               + (", image 2 is the product" if ada_produk else "") + (", image 3 is the place/pose reference" if ada_tempat else "") + ". Rules: "
-              "Start with 'Keep the person from image 1 exactly identical: same face, same hair, same body proportions.' "
+              f"Start with exactly this sentence: '{awal}' "
               + ("Then 'Keep the product from image 2 exactly the same: same shape, colors, logo and label text.' " if ada_produk else "")
               + "Apply ONLY what the user asks (the request may be Indonesian; translate it). Copy locked details word for word; never invent a new "
               "hair color, face or product detail. Describe pose, hands (natural, correct fingers), place, light and a natural smartphone-photo look "
-              "with real skin texture. Phrases about who/what takes the photo (e.g. 'difoto teman pakai HP', 'selfie', 'shot on phone') describe the "
+              "with real skin texture. Choose framing from the request: a selfie / front camera / vlog = upper body (head to waist) at arm's length "
+              "with a normal phone lens (no fisheye, no wide-angle distortion, not from above); mention only the clothes visible in that framing. "
+              "The expression must follow the request (e.g. a casual smile), not the neutral face of image 1. Phrases about who/what takes the photo (e.g. 'difoto teman pakai HP', 'selfie', 'shot on phone') describe the "
               "PHOTO STYLE only: never show that phone, camera or photographer in the image unless the user explicitly asks to see it "
               "(a selfie may show her arm). 80-150 words, one paragraph, no lists.")
     teks = (f"CHARACTER (locked): {identitas}\n" + (f"PRODUCT (locked): {desk_produk}\n" if desk_produk else "")
@@ -167,7 +175,7 @@ SUDUT = {
     "lebih jauh": "将镜头拉远 (Pull the camera back / dolly out.)",
 }
 
-def edit(images, prompt, w, h, seed=None, prefix="gambar", angle=False):
+def edit(images, prompt, w, h, seed=None, prefix="gambar", angle=False, neg=""):
     wf = json.load(open(TEMPLATE))
     for k in ("189", "103"):
         wf.pop(k, None)
@@ -177,6 +185,11 @@ def edit(images, prompt, w, h, seed=None, prefix="gambar", angle=False):
     wf["169"]["inputs"]["shift"] = 2.4 if angle else 3.0
     wf["179"]["inputs"]["prompt"] = prompt
     wf["192"]["inputs"]["seed"] = seed or random.randint(1, 2**31)
+    if neg.strip():
+        # cfg 1 mengabaikan negative -> pakai cfg 2, langkah 12, Lightning dilemahkan
+        wf["182"]["inputs"]["prompt"] = neg
+        wf["192"]["inputs"].update({"cfg": NEG_CFG, "steps": NEG_STEPS})
+        wf["124"]["inputs"]["strength_02"] = NEG_LIGHT
     wf["166"]["inputs"]["image"] = images[0]
     if angle:
         wf["191"]["inputs"]["width"], wf["191"]["inputs"]["height"] = w, h
@@ -188,6 +201,44 @@ def edit(images, prompt, w, h, seed=None, prefix="gambar", angle=False):
             wf["179"]["inputs"][f"image{i}"] = [f"5{i}1", 0]
     wf["999"] = {"class_type": "SaveImage", "inputs": {"images": ["145", 0], "filename_prefix": f"studio/{prefix}"}}
     return _tunggu(_post(lengkapi(wf)), "999")[0]
+
+NEG_CFG, NEG_STEPS, NEG_LIGHT = 1.5, 8, 1.0
+
+def crop_wajah(path, out, skala=2.0):
+    """Close-up wajah anchor (dipakai sebagai acuan kedua)."""
+    w = _wajah(path)
+    im = Image.open(path).convert("RGB")
+    if w is None:
+        im.save(out); return out
+    b = w.bbox; cx, cy = (b[0]+b[2])/2, (b[1]+b[3])/2; sz = max(b[2]-b[0], b[3]-b[1]) * skala
+    W, H = im.size
+    im.crop((int(max(0, cx-sz/2)), int(max(0, cy-sz/2)), int(min(W, cx+sz/2)), int(min(H, cy+sz/2)))).save(out)
+    return out
+
+def kunci_wajah(path, anchor, ref, cfg=1.0, steps=20, denoise=0.75):
+    """Rapikan ulang area wajah: crop wajah (image1) + anchor (image2); tempel balik; simpan hanya bila skor naik."""
+    from PIL import ImageFilter, ImageDraw
+    s0 = skor(path, ref)
+    w = _wajah(path)
+    if w is None:
+        return path, s0
+    b = w.bbox; im = Image.open(path).convert("RGB"); W, H = im.size
+    cx, cy = (b[0]+b[2])/2, (b[1]+b[3])/2; sz = max(b[2]-b[0], b[3]-b[1]) * 2.4
+    x0, y0 = int(max(0, cx-sz/2)), int(max(0, cy-sz/2)); x1, y1 = int(min(W, cx+sz/2)), int(min(H, cy+sz/2))
+    crop = im.crop((x0, y0, x1, y1)); cw, ch = crop.size
+    tmp = f"{ROOT}/tmp_crop.png"; crop.save(tmp)
+    pr = ("Make the face of the woman in image 1 exactly identical to the woman in image 2: same eyes, eyebrows, nose, lips, "
+          "face shape and skin tone. " + IDENTITAS_TETAP + " Keep the head angle, expression, hair, lighting, clothing and "
+          "background of image 1 unchanged.")
+    out, _ = edit_ref(tmp, [anchor], pr, 1024, (int(1024*ch/cw)//16)*16, cfg, steps, denoise, prefix="kunci_tmp")
+    baru = Image.open(out).convert("RGB").resize((cw, ch))
+    mask = Image.new("L", (cw, ch), 0); m = int(min(cw, ch) * 0.12)
+    ImageDraw.Draw(mask).rectangle((m, m, cw-m, ch-m), fill=255); mask = mask.filter(ImageFilter.GaussianBlur(m/2))
+    im.paste(baru, (x0, y0), mask)
+    calon = path + ".kunci.png"; im.save(calon); s1 = skor(calon, ref)
+    if s1 > s0:
+        os.replace(calon, path); return path, s1
+    os.remove(calon); return path, s0
 
 def ukuran_dari(path, mp=1.2, kelipatan=16):
     w0, h0 = Image.open(path).size; s = (mp * 1e6 / (w0 * h0)) ** 0.5
@@ -209,19 +260,21 @@ def ambil_karakter(nama):
             return p
     raise RuntimeError(f"Karakter '{nama}' tidak ada")
 
-def simpan_karakter(nama, anchor, badan=None, catatan=""):
+def simpan_karakter(nama, anchor, badan=None, catatan="", kunci="", negatif=""):
     d = f"{KAR}/{slug(nama)}"; os.makedirs(d, exist_ok=True)
     Image.open(anchor).convert("RGB").save(f"{d}/anchor.png")
     if badan:
         Image.open(badan).convert("RGB").save(f"{d}/badan.png")
     identitas = deskripsi(f"{d}/anchor.png", "orang")
     prof = {"nama": nama, "identitas": identitas + (f"\nNOTES: {catatan}" if catatan else ""), "catatan": catatan,
-            "badan": bool(badan), "dibuat": time.strftime("%Y-%m-%d %H:%M")}
+            "badan": bool(badan), "kunci": kunci, "negatif": negatif, "dibuat": time.strftime("%Y-%m-%d %H:%M")}
     json.dump(prof, open(f"{d}/profil.json", "w"), indent=1, ensure_ascii=False)
     return prof
 
 # ------------------------------------------------------------------ video (Wan 2.2 I2V 14B + Lightning, 3 tahap)
-def _wf_video(awal, akhir, prompt, w, h, frames, seed, prefix):
+NEG_VIDEO = "slow motion, morphing, distorted face, changing face, extra fingers, blurry, flicker, static image, text, watermark"
+
+def _wf_video(awal, akhir, prompt, w, h, frames, seed, prefix, neg=""):
     I = info()
     lh = pilih("LoraLoaderModelOnly", "lora_name", "I2V", "HIGH"); ll = pilih("LoraLoaderModelOnly", "lora_name", "I2V", "LOW")
     wf = {
@@ -236,7 +289,7 @@ def _wf_video(awal, akhir, prompt, w, h, frames, seed, prefix):
         "8": {"class_type": "VAELoader", "inputs": {"vae_name": pilih("VAELoader", "vae_name", "wan_2.1")}},
         "9": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["7", 0], "text": prompt}},
         "10": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["7", 0], "text":
-               "slow motion, morphing, distorted face, changing face, extra fingers, blurry, flicker, static image, text, watermark"}},
+               NEG_VIDEO + (", " + neg if neg.strip() else "")}},
         "11": {"class_type": "LoadImage", "inputs": {"image": awal}},
     }
     if akhir and "WanFirstLastFrameToVideo" in I:
@@ -273,7 +326,7 @@ def _ke_mp4(frames, out, halus=True, balik=False):
     shutil.rmtree(tmp)
     return out, terakhir
 
-def buat_video(prompt, awal=None, akhir=None, detik=5, halus=True, seed=None):
+def buat_video(prompt, awal=None, akhir=None, detik=5, halus=True, seed=None, neg=""):
     """Mode: awal saja / akhir saja (dibuat terbalik lalu dibalik) / awal+akhir."""
     if not awal and not akhir:
         raise RuntimeError("Butuh minimal satu frame (awal atau akhir)")
@@ -283,7 +336,7 @@ def buat_video(prompt, awal=None, akhir=None, detik=5, halus=True, seed=None):
     frames = 16 * detik + 1
     pid = uuid.uuid4().hex[:6]
     wf = _wf_video(ke_input(acuan), ke_input(akhir) if (awal and akhir) else None, prompt, w, h, frames,
-                   seed or random.randint(1, 2**31), pid)
+                   seed or random.randint(1, 2**31), pid, neg)
     fr = sorted(_tunggu(_post(lengkapi(wf)), "16", batas=5400))
     out = f"{HASIL}/video/video_{time.strftime('%m%d_%H%M%S')}_{pid}.mp4"
     return _ke_mp4(fr, out, halus, balik)
@@ -305,3 +358,108 @@ def muat_paket(zp):
     with zipfile.ZipFile(zp) as z:
         z.extractall(ROOT)
     return len(daftar_karakter())
+
+# ================================================================== v2.1: memori, routing pose, edit 2-referensi
+import threading
+JOB = threading.Lock()          # satu job GPU dalam satu waktu (gambar / video / turnaround)
+
+def bebaskan():
+    """Setelah tiap job: lepas model ComfyUI dari VRAM+RAM, lepas VLM, bersihkan cache."""
+    try:
+        req = urllib.request.Request(f"{API}/free", data=json.dumps({"unload_models": True, "free_memory": True}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=30).read()
+    except Exception as e:
+        print("free gagal:", e)
+    lepas_vlm()
+
+IDENTITAS_TETAP = ("Indonesian woman from Bandung, face exactly as in reference image, do not reinterpret as Korean / Chinese / "
+                   "Japanese, do not change eyes, eyebrows, nose, lips, face shape. Natural skin with visible pores.")
+
+# urutan penting: yang lebih spesifik dulu
+POSE = [
+    ("kiri90",        r"kiri ?90|samping kiri|profil kiri|left profile|menghadap kiri", "A02_kiri90_*.png", True),
+    ("kanan90",       r"kanan ?90|samping kanan|profil kanan|right profile|menghadap kanan", "A04_kanan90_*.png", True),
+    ("belakang",      r"belakang|back view|from behind|membelakangi", "D05_full_belakang_*.png", False),
+    ("selfie",        r"selfie|vlog|front camera|kamera depan|swafoto", "E03_selfie_*.png", True),
+    ("pegang_produk", r"pegang|memegang|produk|product|holding|skincare|serum|botol", "E05_pegang_produk_*.png", True),
+    ("jalan",         r"\bjalan\b|berjalan|walking|melangkah", "E02_jalan_*.png", True),
+    ("duduk",         r"duduk|sitting|kursi|sofa", "E01_duduk_*.png", True),
+    ("fullbody",      r"full ?body|seluruh badan|badan penuh", "C01_fullbody_depan_*.png", True),
+]
+POSE_LABEL = ["Otomatis (dari prompt)", "anchor (depan)"] + [p[0] for p in POSE]
+
+def pilih_base(dir_kar, permintaan, paksa="Otomatis (dari prompt)"):
+    """Return (kunci_pose, path_base, ada_wajah). Default = anchor."""
+    anchor = f"{dir_kar}/anchor.png"
+    if paksa == "anchor (depan)":
+        return "anchor", anchor, True
+    t = (permintaan or "").lower()
+    for k, rx, pola, wajah in POSE:
+        if (paksa == k) or (paksa.startswith("Otomatis") and re.search(rx, t)):
+            f = sorted(glob.glob(f"{dir_kar}/sheet/{pola}"))
+            if f:
+                return k, f[0], wajah
+            print(f"sheet {pola} tidak ada, pakai anchor")
+    return "anchor", anchor, True
+
+def edit_ref(base, refs, prompt, w, h, cfg=1.0, steps=20, denoise=0.75, seed=None, prefix="gambar", lightning=True):
+    """Qwen-Image-Edit-2511: image1 = base (juga jadi latent awal, denoise<1), image2.. = referensi. Tanpa negative prompt."""
+    wf = json.load(open(TEMPLATE))
+    for k in ("189", "103", "14", "166", "191"):
+        wf.pop(k, None)
+    wf["124"]["inputs"].update({"lora_01": "None", "strength_01": 1.0,
+                                "lora_02": pilih("LoraLoaderModelOnly", "lora_name", "lightning", "8steps") if lightning else "None",
+                                "strength_02": 1.0})
+    wf["169"]["inputs"]["shift"] = 3.0
+    wf["179"]["inputs"]["prompt"] = prompt
+    wf["182"]["inputs"]["prompt"] = ""
+    sd = seed or random.randint(1, 2**31)
+    wf["192"]["inputs"].update({"seed": sd, "cfg": cfg, "steps": steps, "denoise": denoise, "latent_image": ["601", 0]})
+    # base -> ukuran target (crop tengah) -> VAEEncode = latent awal
+    wf["600"] = {"class_type": "LoadImage", "inputs": {"image": ke_input(base)}}
+    wf["602"] = {"class_type": "ImageScale", "inputs": {"image": ["600", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
+    wf["601"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["602", 0], "vae": ["123", 0]}}
+    wf["179"]["inputs"]["image1"] = ["602", 0]
+    for i, r in enumerate(refs, 2):
+        wf[f"6{i}0"] = {"class_type": "LoadImage", "inputs": {"image": ke_input(r)}}
+        wf[f"6{i}1"] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": [f"6{i}0", 0], "upscale_method": "lanczos", "megapixels": 1.0}}
+        wf["179"]["inputs"][f"image{i}"] = [f"6{i}1", 0]
+    wf["999"] = {"class_type": "SaveImage", "inputs": {"images": ["145", 0], "filename_prefix": f"studio/{prefix}"}}
+    out = _tunggu(_post(lengkapi(wf)), "999")[0]
+    return out, {"cfg": cfg, "steps": steps, "denoise": denoise, "sampler": "res_2s", "lightning": lightning, "seed": sd,
+                 "negative": "(tidak dipakai)"}
+
+def ukuran_ikut(path, rasio=None, mp=1.2):
+    """rasio None = ikuti gambar dasar."""
+    if rasio:
+        return rasio
+    return ukuran_dari(path, mp)
+
+def instruksi_route(pose, ada_wajah, ada_produk):
+    if pose == "anchor":
+        r = "Image 1 is the woman. Keep her exactly the same person. "
+        p_idx = 2
+    elif not ada_wajah:   # belakang: jangan karang wajah/kepala dari foto depan
+        r = ("Keep the woman in image 1 exactly as she is: same pose, same body, same hair and back of the head. "
+             "Change only the background and clothing as requested. ")
+        p_idx = 2
+    else:
+        r = ("Keep the same woman. Use the pose, body and camera angle from image 1. "
+             "Her face identity comes from image 2: face exactly as in image 2. ")
+        p_idx = 3
+    if ada_produk:
+        r += f"Image {p_idx} is the product: keep it exactly the same shape, colors, logo and label text. "
+    return r
+
+def adegan_inggris(permintaan):
+    """VLM: terjemahkan/rapikan permintaan jadi instruksi adegan (tanpa mendeskripsikan wajah)."""
+    t = tanya("Rewrite the user's request as ONE concise English edit instruction describing only background, action, expression, "
+              "clothing changes, light and photo style (natural smartphone photo). Never describe the face, eyes, skin or ethnicity. "
+              "Phrases about who takes the photo (e.g. 'difoto teman pakai HP', 'shot on phone') are photo style only: never show "
+              "that phone or photographer. 30-70 words, no lists.", f"USER REQUEST (may be Indonesian): {permintaan}\nInstruction:", maks=160)
+    return bersihkan(t)
+
+def bersihkan(t):
+    t = re.sub(r"\b(perfect|flawless|smooth|porcelain|airbrushed)\s+skin\b", "natural skin with visible pores", t, flags=re.I)
+    return re.sub(r"\b(perfect|flawless)\b", "", t, flags=re.I)

@@ -26,7 +26,29 @@ def err(e):
     traceback.print_exc()
     raise gr.Error(str(e)[:400])
 
+def job(fn):
+    """Satu job GPU dalam satu waktu; setelah selesai model di-unload + cache dibersihkan."""
+    import functools, inspect
+    if inspect.isgeneratorfunction(fn):
+        @functools.wraps(fn)
+        def g(*a, **k):
+            with E.JOB:
+                try:
+                    yield from fn(*a, **k)
+                finally:
+                    E.bebaskan()
+        return g
+    @functools.wraps(fn)
+    def f(*a, **k):
+        with E.JOB:
+            try:
+                return fn(*a, **k)
+            finally:
+                E.bebaskan()
+    return f
+
 # ------------------------------------------------------------------ KARAKTER
+@job
 def k_simpan(nama, anchor, badan, catatan):
     try:
         if not nama or not anchor:
@@ -38,6 +60,7 @@ def k_simpan(nama, anchor, badan, catatan):
     except Exception as e:
         err(e)
 
+@job
 def k_turnaround(nama, percobaan):
     try:
         p = E.ambil_karakter(nama)
@@ -66,52 +89,88 @@ def k_lihat(nama):
         err(e)
 
 # ------------------------------------------------------------------ GAMBAR
-def g_buat(nama, produk, tempat, permintaan, rasio, jumlah, perjelas, sudut):
+AMBANG = 0.75
+
+def label(s, wajah):
+    if not wajah:
+        return "BELAKANG (wajah tidak terlihat, tidak dinilai)", True
+    return (f"LOLOS {s:.2f}", True) if s >= AMBANG else (f"GAGAL {s:.2f}", False)
+
+@job
+def g_buat(hemat, nama, produk, permintaan, pose_paksa, rasio, jumlah, perjelas, kuncikan, cfg, denoise):
     try:
+        if hemat:
+            raise RuntimeError("Mode Hemat aktif: gambar dibuat di Copilot. Matikan Mode Hemat untuk generate gambar di sini.")
+        if not permintaan:
+            raise RuntimeError("Tulis permintaan dulu")
         p = E.ambil_karakter(nama)
-        anchor = f"{p['dir']}/anchor.png"
-        ref = E.emb(anchor)
-        imgs = [E.ke_input(anchor)]
-        if sudut != "(tidak)":
-            prompt = E.SUDUT[sudut] + (" " + permintaan if permintaan else "")
-            w, h = E.ukuran_dari(anchor, 1.4); angle = True
-            info = f"MODE SUDUT KAMERA: {sudut}"
-        else:
-            if not permintaan:
-                raise RuntimeError("Tulis permintaan dulu")
-            dp = E.deskripsi(produk, "produk") if produk else ""
-            dt = E.deskripsi(tempat, "tempat") if tempat else ""
-            if produk: imgs.append(E.ke_input(produk))
-            if tempat:
-                if not produk: imgs.append(E.ke_input(anchor))   # jaga urutan: gambar 3 = tempat
-                imgs.append(E.ke_input(tempat))
-            prompt = E.prompt_gambar(p["identitas"], permintaan, dp, dt, bool(produk), bool(tempat)) if perjelas else permintaan
-            E.lepas_vlm()
-            w, h = RASIO[rasio]; angle = False
-            info = (f"PRODUK TERKUNCI:\n{dp}\n\n" if dp else "") + (f"TEMPAT TERKUNCI:\n{dt}\n\n" if dt else "")
-        hasil = []
-        for _ in range(int(jumlah)):
-            f = E.edit(imgs, prompt, w, h, prefix="gambar", angle=angle)
+        anchor = f"{p['dir']}/anchor.png"; ref = E.emb(anchor)
+        pose, base, wajah = E.pilih_base(p["dir"], permintaan, pose_paksa)
+        refs = ([] if (pose == "anchor" or not wajah) else [anchor]) + ([produk] if produk else [])
+        adegan = E.adegan_inggris(permintaan) if perjelas else E.bersihkan(permintaan)
+        E.lepas_vlm()
+        prompt = E.instruksi_route(pose, wajah, bool(produk)) + (E.IDENTITAS_TETAP + " " if wajah else "") + adegan
+        w, h = E.ukuran_ikut(base, RASIO.get(rasio))
+        hasil, log = [], []
+        maks = int(jumlah) + 1                       # maksimal 1 ulangan tambahan bila ada yang GAGAL
+        coba = 0
+        while coba < maks and len([1 for x in hasil if x[2]]) < int(jumlah):
+            coba += 1
+            f, par = E.edit_ref(base, refs, prompt, w, h, float(cfg), 20, float(denoise), prefix="gambar")
             dst = f"{E.HASIL}/gambar/{p['nama'].replace(' ', '_')}_{time.strftime('%m%d_%H%M%S')}.png"
-            shutil.copy(f, dst); hasil.append((dst, E.skor(dst, ref)))
-        hasil.sort(key=lambda x: -x[1])
-        lap = "  ".join(f"#{i+1}: {s:.2f}" for i, (_, s) in enumerate(hasil))
-        return [(f, f"kemiripan {s:.2f}") for f, s in hasil], [f for f, _ in hasil], \
-            f"SKOR WAJAH: {lap}\n\nPROMPT DIKIRIM:\n{prompt}\n\n{info}"
+            shutil.copy(f, dst); s0 = E.skor(dst, ref); s1 = s0
+            if wajah and kuncikan and s0 < 0.85:
+                dst, s1 = E.kunci_wajah(dst, anchor, ref, float(cfg), 20, float(denoise))
+            lab, ok = label(s1, wajah)
+            log.append(f"coba {coba}: skor {s0:.2f}" + (f" -> kunci wajah {s1:.2f}" if s1 != s0 else "") + f"  => {lab}")
+            hasil.append((dst, s1, ok, lab))
+        hasil.sort(key=lambda x: (not x[2], -x[1]))
+        tampil = hasil[:int(jumlah)]
+        base_nama = "anchor (depan)" if pose == "anchor" else f"sheet: {os.path.basename(base)}"
+        par_txt = (f"GAMBAR DASAR: {base_nama}\nREFERENSI: " + (", ".join(os.path.basename(r) for r in refs) or "-") +
+                   f"\nCFG {par['cfg']} | steps {par['steps']} | denoise {par['denoise']} | sampler {par['sampler']} | "
+                   f"Lightning LoRA {'ON' if par['lightning'] else 'OFF'} | negative: tidak dipakai | ukuran {w}x{h}")
+        cap = f"{base_nama} | cfg {par['cfg']} | denoise {par['denoise']}"
+        return [(f, f"{lab} | {cap}") for f, s, ok, lab in tampil], [(f, ok, lab) for f, s, ok, lab in tampil], \
+            f"{par_txt}\n\n" + "\n".join(log) + f"\n\nPROMPT DIKIRIM:\n{prompt}"
     except Exception as e:
         err(e)
 
 def g_pilih(daftar, evt: gr.SelectData):
     return daftar[evt.index] if daftar else None
 
+def ke_frame(dipilih):
+    if not dipilih:
+        raise gr.Error("Klik dulu salah satu gambar di galeri")
+    f, ok, lab = dipilih
+    if not ok:
+        raise gr.Error(f"{lab}: skor di bawah {AMBANG}, tidak bisa dijadikan frame video")
+    return f
+
+def cek_frame(img, nama):
+    if not img:
+        return ""
+    if nama == "(tanpa cek)":
+        return "Tanpa cek kemiripan"
+    s = E.skor(img, E.emb(f"{E.ambil_karakter(nama)['dir']}/anchor.png"))
+    return f"**{'LOLOS' if s >= AMBANG else 'GAGAL'} {s:.2f}**" + ("" if s >= AMBANG else f" (di bawah {AMBANG}, tidak bisa dipakai)")
+
 # ------------------------------------------------------------------ VIDEO
-def v_buat(mode, awal, akhir, permintaan, produk, detik, halus, perjelas):
+@job
+def v_buat(mode, awal, akhir, permintaan, negatif, produk, detik, halus, perjelas, cek_kar):
     try:
         if mode == "Frame awal" and not awal: raise RuntimeError("Upload frame awal")
         if mode == "Frame akhir" and not akhir: raise RuntimeError("Upload frame akhir")
         if mode == "Awal + akhir" and not (awal and akhir): raise RuntimeError("Upload frame awal dan akhir")
         a = awal if mode in ("Frame awal", "Awal + akhir") else None
         b = akhir if mode in ("Frame akhir", "Awal + akhir") else None
+        if cek_kar and cek_kar != "(tanpa cek)":
+            ref = E.emb(f"{E.ambil_karakter(cek_kar)['dir']}/anchor.png")
+            for nm, im in (("Frame awal", a), ("Frame akhir", b)):
+                if im:
+                    sc = E.skor(im, ref)
+                    if sc < AMBANG:
+                        raise RuntimeError(f"GAGAL: {nm} skor kemiripan {sc:.2f} < {AMBANG}. Pakai gambar lain atau pilih '(tanpa cek)'.")
         prompt = permintaan
         if perjelas:
             da = E.deskripsi(a, "orang") if a else ""
@@ -119,11 +178,12 @@ def v_buat(mode, awal, akhir, permintaan, produk, detik, halus, perjelas):
             dp = E.deskripsi(produk, "produk") if produk else ""
             prompt = E.prompt_video(permintaan, da, db, mundur=(mode == "Frame akhir"), desk_produk=dp)
             E.lepas_vlm()
-        out, terakhir = E.buat_video(prompt, a, b, int(detik), halus)
-        return out, terakhir, f"PROMPT GERAK:\n{prompt}"
+        out, terakhir = E.buat_video(prompt, a, b, int(detik), halus, neg=negatif or "")
+        return out, terakhir, f"PROMPT GERAK:\n{prompt}\n\nNEGATIVE TAMBAHAN:\n{negatif or '-'}"
     except Exception as e:
         err(e)
 
+@job
 def v_storyboard(produk, detik, halus, perjelas, *adegan):
     try:
         n = len(adegan) // 3
@@ -161,6 +221,9 @@ def p_muat(f):
 with gr.Blocks(title="Lucy Studio") as app:
     with gr.Row(elem_id="judul"):
         gr.Markdown("# 🎬 Lucy Studio\nKarakter konsisten • Gambar • Video • UGC — mesin ComfyUI (Qwen-Image-Edit-2511 + Wan 2.2)")
+    with gr.Row():
+        hemat = gr.Checkbox(False, label="Mode Hemat: Gambar di Copilot, Video di RunPod")
+        hemat_info = gr.Markdown("")
     with gr.Accordion("📦 Paket: simpan ke laptop / muat dari laptop", open=False):
         with gr.Row():
             b_simpan = gr.Button("💾 Buat paket untuk disimpan ke laptop")
@@ -197,26 +260,30 @@ with gr.Blocks(title="Lucy Studio") as app:
         with gr.Tab("🖼️ Gambar"):
             with gr.Row():
                 with gr.Column(scale=2, elem_classes="kartu"):
-                    g_kar = gr.Dropdown(nama_karakter(), label="Karakter")
-                    with gr.Row():
-                        g_produk = gr.Image(type="filepath", label="Produk (opsional)", height=180)
-                        g_tempat = gr.Image(type="filepath", label="Tempat / pose (opsional)", height=180)
+                    g_kar = gr.Dropdown(nama_karakter(), value=(nama_karakter() or [None])[0], label="Karakter")
+                    g_produk = gr.Image(type="filepath", label="Produk (opsional, dikunci)", height=160)
                     g_prompt = gr.Textbox(lines=4, label="Permintaan (boleh bahasa Indonesia)",
-                                          placeholder="Lucy duduk di kasur kamar kos, pegang produk dekat pipi, senyum, sore hari")
+                                          placeholder="selfie jalan di Bandung, senyum santai")
+                    gr.Markdown("<small>Kunci identitas otomatis ditempel di depan prompt: <i>Indonesian woman from Bandung, face exactly as in "
+                                "reference image, do not reinterpret as Korean / Chinese / Japanese ...</i> — tidak perlu diketik.</small>")
                     with gr.Row():
-                        g_sudut = gr.Dropdown(["(tidak)"] + list(E.SUDUT), value="(tidak)", label="Atau: ubah sudut kamera anchor")
-                        g_rasio = gr.Dropdown(list(RASIO), value="4:5 feed", label="Rasio")
+                        g_pose = gr.Dropdown(E.POSE_LABEL, value=E.POSE_LABEL[0], label="Gambar dasar (pose dari sheet)")
+                        g_rasio = gr.Dropdown(["Ikuti gambar dasar"] + list(RASIO), value="Ikuti gambar dasar", label="Rasio")
                     with gr.Row():
-                        g_jml = gr.Slider(1, 4, 2, step=1, label="Jumlah")
-                        g_perjelas = gr.Checkbox(True, label="Perjelas prompt otomatis (AI)")
+                        g_cfg = gr.Slider(1.0, 2.0, 1.0, step=0.1, label="CFG")
+                        g_den = gr.Slider(0.5, 1.0, 0.75, step=0.05, label="Denoise")
+                    with gr.Row():
+                        g_jml = gr.Slider(1, 4, 1, step=1, label="Jumlah")
+                        g_perjelas = gr.Checkbox(True, label="Terjemahkan/rapikan prompt (AI)")
+                        g_kunci = gr.Checkbox(True, label="Kunci wajah otomatis")
                     b_g = gr.Button("✨ Buat gambar", variant="primary")
                 with gr.Column(scale=3, elem_classes="kartu"):
-                    g_gal = gr.Gallery(label="Hasil (urut dari paling mirip) — klik untuk memilih", columns=2, height=560, object_fit="contain")
+                    g_gal = gr.Gallery(label=f"Hasil — LOLOS ≥ {AMBANG} bisa jadi frame video, GAGAL tidak bisa. Klik untuk memilih", columns=2, height=560, object_fit="contain")
                     g_daftar = gr.State([]); g_dipilih = gr.State(None)
                     with gr.Row():
                         b_ke_awal = gr.Button("➡️ Jadikan frame awal video")
                         b_ke_akhir = gr.Button("➡️ Jadikan frame akhir video")
-                    g_info = gr.Textbox(label="Detail (skor, prompt, deskripsi terkunci)", lines=8)
+                    g_info = gr.Textbox(label="Log parameter (gambar dasar, CFG, denoise, skor, prompt)", lines=10)
 
         # ---------------- VIDEO
         with gr.Tab("🎞️ Video"):
@@ -228,8 +295,13 @@ with gr.Blocks(title="Lucy Studio") as app:
                             with gr.Row():
                                 v_awal = gr.Image(type="filepath", label="Frame awal", height=220)
                                 v_akhir = gr.Image(type="filepath", label="Frame akhir", height=220)
+                            with gr.Row():
+                                v_cek = gr.Dropdown(nama_karakter() + ["(tanpa cek)"], value=(nama_karakter() or ["(tanpa cek)"])[0],
+                                                    label="Cek kemiripan frame dengan karakter")
+                                v_skor = gr.Markdown("")
                             v_produk = gr.Image(type="filepath", label="Produk (opsional, dikunci)", height=150)
                             v_prompt = gr.Textbox(lines=3, label="Gerakan (boleh bahasa Indonesia)", placeholder="Lucy senyum ke kamera lalu merapikan rambut")
+                            v_neg = gr.Textbox(lines=2, label="Negative prompt (opsional)", placeholder="face changing, hair color changing, camera shake")
                             with gr.Row():
                                 v_detik = gr.Slider(2, 5, 5, step=1, label="Durasi (detik)")
                                 v_halus = gr.Checkbox(True, label="Halus 32 fps")
@@ -272,11 +344,17 @@ with gr.Blocks(title="Lucy Studio") as app:
     b_ksimpan.click(k_simpan, [k_nama, k_anchor, k_badan, k_cat], [gal_k, dd_k, g_kar, t_k])
     b_lihat.click(k_lihat, [dd_k], [img_sheet, txt_ident])
     b_ta.click(k_turnaround, [dd_k, n_coba], [img_sheet, log_ta])
-    b_g.click(g_buat, [g_kar, g_produk, g_tempat, g_prompt, g_rasio, g_jml, g_perjelas, g_sudut], [g_gal, g_daftar, g_info])
+    b_g.click(g_buat, [hemat, g_kar, g_produk, g_prompt, g_pose, g_rasio, g_jml, g_perjelas, g_kunci, g_cfg, g_den], [g_gal, g_daftar, g_info])
+    hemat.change(lambda h: (gr.update(interactive=not h, value="⛔ Mode Hemat aktif — upload gambar Copilot di tab Video" if h else "✨ Buat gambar"),
+                            "**Mode Hemat ON**: tab Gambar dimatikan. Upload gambar dari Copilot di tab 🎞️ Video → frame awal/akhir → Buat video." if h else ""),
+                 [hemat], [b_g, hemat_info])
+    for comp in (v_awal, v_akhir):
+        comp.change(lambda a, b, n: " | ".join(x for x in (("Awal: " + cek_frame(a, n)) if a else "", ("Akhir: " + cek_frame(b, n)) if b else "") if x),
+                    [v_awal, v_akhir, v_cek], [v_skor])
     g_gal.select(g_pilih, [g_daftar], [g_dipilih])
-    b_ke_awal.click(lambda x: x, [g_dipilih], [v_awal])
-    b_ke_akhir.click(lambda x: x, [g_dipilih], [v_akhir])
-    b_v.click(v_buat, [v_mode, v_awal, v_akhir, v_prompt, v_produk, v_detik, v_halus, v_perjelas], [v_out, v_last, v_info])
+    b_ke_awal.click(ke_frame, [g_dipilih], [v_awal])
+    b_ke_akhir.click(ke_frame, [g_dipilih], [v_akhir])
+    b_v.click(v_buat, [v_mode, v_awal, v_akhir, v_prompt, v_neg, v_produk, v_detik, v_halus, v_perjelas, v_cek], [v_out, v_last, v_info])
     b_sb.click(v_storyboard, [sb_produk, sb_detik, sb_halus, sb_perjelas] + sb_inputs, [sb_out, sb_klip, sb_log])
     b_simpan.click(p_simpan, None, f_paket)
     f_muat.upload(p_muat, [f_muat], [t_paket, gal_k, dd_k, g_kar])
