@@ -7,7 +7,7 @@
 import json, os, random, shutil, sys, time, urllib.request, glob, argparse
 import numpy as np, cv2
 
-API = "http://127.0.0.1:8188"; COMFY = "/ComfyUI"; OUT = "/root/lucy/turnaround"
+API = "http://127.0.0.1:8188"; COMFY = "/ComfyUI"; OUT = os.environ.get("LUCY_OUT", "/root/lucy/turnaround")
 os.makedirs(OUT, exist_ok=True)
 INFO = json.load(urllib.request.urlopen(API + "/object_info", timeout=120))
 
@@ -158,14 +158,16 @@ def wajah_tajam(path, anchor_name, ref):
 
 KEEP = ("Keep her face, facial features, skin tone, hairstyle, hair color and hair length exactly identical to the "
         "reference. Photorealistic, natural skin texture with pores, sharp focus.")
-BODY = ("healthy natural feminine figure, full rounded bust in proportion, slim defined waist, balanced moderate hips, "
-        "slightly fuller and lifted buttocks, slim straight legs, upright posture")
+# Default = Lucy. Untuk karakter lain diisi lewat env (CHAR_BODY, CHAR_OUTFIT) oleh Lucy Studio.
+BODY = os.environ.get("CHAR_BODY") or ("healthy natural feminine figure, full rounded bust in proportion, slim defined waist, "
+        "balanced moderate hips, slightly fuller and lifted buttocks, slim straight legs, upright posture")
+OUTFIT = os.environ.get("CHAR_OUTFIT") or "navy turtleneck sweater, cream beige high-waist trousers, white sneakers"
 SUDUT = [
     ("A01_kiri45", "将镜头向左旋转45度 (Rotate the camera 45 degrees to the left.)"),
     ("A02_kiri90", "将镜头转为侧面视角 (Turn the camera to a side view.) Her face points toward the LEFT edge of the image. Keep the image upright."),
     ("A03_kanan45", "将镜头向右旋转45度 (Rotate the camera 45 degrees to the right.)"),
     ("A04_kanan90", "将镜头转为侧面视角 (Turn the camera to a side view.) Her face points toward the RIGHT edge of the image. Keep the image upright."),
-    ("A05_atas", "将镜头转为俯视 (Turn the camera to a high angle.) She tilts her head up and looks up directly into the camera above her. Keep her outfit exactly the same: navy turtleneck, cream beige trousers, white sneakers."),
+    ("A05_atas", "将镜头转为俯视 (Turn the camera to a high angle.) She tilts her head up and looks up directly into the camera above her. Keep the outfit exactly the same: " + OUTFIT + "."),
     ("A06_bawah", "将镜头转为仰视 (Turn the camera to a low angle.)"),
     ("A07_closeup", "将镜头转为特写镜头 (Turn the camera to a close-up.)"),
 ]
@@ -204,8 +206,7 @@ if __name__ == "__main__":
     if "C" in a.tahap:
         pr = ("Create a full-body photo of the woman from image 1, standing straight and facing the camera, the whole body "
               "from head to shoes visible, arms relaxed. Her face and hair must be exactly the same as image 1. Her body "
-              "proportions and outfit must match image 2: navy turtleneck sweater, beige high-waist trousers, add simple white "
-              "sneakers. Body: " + BODY + ". Plain light grey studio background, soft even studio light. " + KEEP)
+              "proportions must match image 2. Outfit: " + OUTFIT + ". Body: " + BODY + ". Plain light grey studio background, soft even studio light. " + KEEP)
         full, s = shot("C01_fullbody_depan", [W, B], pr, 896, 1600, max(a.n, 3), ref=ref); hasil.append(("C01_fullbody_depan", full, s))
     if full is None:
         prev = sorted(glob.glob(f"{OUT}/C01_fullbody_depan_*.png")); full = prev[-1] if prev else None
@@ -213,8 +214,7 @@ if __name__ == "__main__":
         F = masuk(full)
         def samping(teks):
             return (f"Show the woman from image 1 in a full-body {teks}, posed exactly like the matching figure in image 2. "
-                    f"Same face and hair as image 1. Same body proportions as image 2: {BODY}. Same outfit: navy turtleneck, "
-                    "beige high-waist trousers, white sneakers. Whole body from head to shoes visible, plain light grey studio "
+                    f"Same face and hair as image 1. Same body proportions as image 2: {BODY}. Same outfit: {OUTFIT}. Whole body from head to shoes visible, plain light grey studio "
                     "background, image upright. " + KEEP)
         for nm, teks, hd in [("D01_full_kiri45", "three-quarter view, her face turned toward the LEFT edge of the image", "kiri"),
                              ("D02_full_kiri90", "side profile view, her face pointing toward the LEFT edge of the image", "kiri"),
