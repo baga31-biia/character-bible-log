@@ -93,45 +93,51 @@ def k_lihat(nama):
 # ------------------------------------------------------------------ GAMBAR
 AMBANG = 0.75
 
-def label(sk, target, wajah, acuan):
-    if not wajah:
-        return "BELAKANG (wajah tidak terlihat) — cek visual", True
+def label(sk, target, acuan):
     if sk >= target:
         return f"LOLOS skor {sk:.2f} ≥ {target} (ke {acuan}) — cek visual", True
     return f"GAGAL {sk:.2f} < {target} (ke {acuan})", False
 
 @job
-def g_buat(hemat, nama, produk, permintaan, pose_paksa, rasio, jumlah, kuncikan, cfg, denoise):
+def g_buat(hemat, nama, produk, permintaan, pose_paksa, rasio, jumlah, draft, cfg, denoise):
     try:
         if hemat:
             raise RuntimeError("Mode Hemat aktif: gambar dibuat di Copilot. Matikan Mode Hemat untuk generate gambar di sini.")
         if not permintaan:
             raise RuntimeError("Tulis permintaan dulu")
         p = E.ambil_karakter(nama)
-        anchor = f"{p['dir']}/anchor.png"
-        pose, base, wajah = E.pilih_base(p["dir"], permintaan, pose_paksa)
-        refs = ([] if (pose == "anchor" or not wajah) else [anchor]) + ([produk] if produk else [])
-        # tanpa AI penerjemah: prompt Bapak dipakai langsung
-        prompt = E.instruksi_route(pose, wajah, bool(produk)) + (E.IDENTITAS_TETAP + " " if wajah else "") + E.bersihkan(permintaan)
-        w, h = E.ukuran_ikut(base, RASIO.get(rasio))
+        if not os.path.exists(f"{E.master_dir(p['dir'])}/depan.png"):
+            raise RuntimeError("Karakter ini belum punya Sheet MASTER (folder master/depan.png)")
+        pose, base, wajah, jenis = E.pilih_base(p["dir"], permintaan, pose_paksa)
+        refs = [wajah] + ([produk] if produk else [])
+        prompt = E.susun_prompt(pose, jenis, bool(produk), permintaan)
+        if draft:
+            w, h, steps = E.DRAFT["w"], E.DRAFT["h"], E.DRAFT["steps"]
+        else:
+            w, h = E.ukuran_ikut(base, RASIO.get(rasio)); steps = 20
+        # kirim semua sekaligus ke antrean (batch), lalu tunggu
+        jobs = []
+        for _ in range(int(jumlah)):
+            wf, par = E.wf_edit(base, refs, prompt, w, h, float(cfg), steps, float(denoise), prefix="gambar")
+            jobs.append((E._post(E.lengkapi(wf)), par))
         hasil, log = [], []
-        for coba in range(1, int(jumlah) + 1):
-            f, par = E.edit_ref(base, refs, prompt, w, h, float(cfg), 20, float(denoise), prefix="gambar")
-            dst = f"{E.HASIL}/gambar/{p['nama'].replace(' ', '_')}_{time.strftime('%m%d_%H%M%S')}.png"
+        for i, (pid, par) in enumerate(jobs, 1):
+            f = E._tunggu(pid, "999")[0]
+            dst = f"{E.HASIL}/gambar/{p['nama'].replace(' ', '_')}_{time.strftime('%m%d_%H%M%S')}_{i}.png"
             shutil.copy(f, dst)
-            sk, acuan, target, ada = E.nilai(dst, pose, base, anchor)
-            if ada and kuncikan and pose == "anchor" and sk < target:
-                dst, sk = E.kunci_wajah(dst, anchor, E.emb(anchor), float(cfg), 20, 0.75)
-                log.append("  (kunci wajah dipakai, denoise crop 0.75)")
-            lab, ok = label(sk, target, ada, acuan)
-            log.append(f"#{coba}: {lab}")
-            hasil.append((dst, sk if sk is not None else -1, ok, lab))
+            if jenis == "badan":   # langkah ke-2: head swap pakai master depan
+                dst, _ = E.kunci_wajah(dst, wajah, E.emb(wajah), float(cfg), steps, 1.0)
+                log.append(f"#{i}: head swap (master depan) dipakai")
+            sk, acuan, target = E.nilai(dst, pose, p["dir"])
+            lab, ok = label(sk, target, acuan)
+            log.append(f"#{i}: {lab}")
+            hasil.append((dst, sk, ok, lab))
         hasil.sort(key=lambda x: (not x[2], -x[1]))
-        base_nama = "anchor (depan)" if pose == "anchor" else f"sheet: {os.path.basename(base)}"
-        par_txt = (f"GAMBAR DASAR: {base_nama}\nREFERENSI: " + (", ".join(os.path.basename(r) for r in refs) or "-") +
-                   f"\nCFG {par['cfg']} | steps {par['steps']} | denoise {par['denoise']} | sampler {par['sampler']} | "
-                   f"Lightning LoRA {'ON' if par['lightning'] else 'OFF'} | negative: tidak dipakai | penerjemah AI: OFF | ukuran {w}x{h}")
-        cap = f"{base_nama} | cfg {par['cfg']} | denoise {par['denoise']}"
+        par_txt = (f"GAMBAR DASAR (image 1): master/{os.path.basename(base)} [{jenis}]\nWAJAH (image 2): master/{os.path.basename(wajah)}"
+                   + (f"\nPRODUK (image 3): {os.path.basename(produk)}" if produk else "") +
+                   f"\n{'DRAFT' if draft else 'FINAL'} | CFG {par['cfg']} | steps {par['steps']} | denoise {par['denoise']} | "
+                   f"sampler {par['sampler']} | Lightning {'ON' if par['lightning'] else 'OFF'} | negative: tidak dipakai | ukuran {par['ukuran']}")
+        cap = f"master/{os.path.basename(base)} | cfg {par['cfg']} | denoise {par['denoise']}"
         return [(f, f"{lab} | {cap}") for f, s, ok, lab in hasil], [(f, ok, lab) for f, s, ok, lab in hasil], \
             f"{par_txt}\n\n" + "\n".join(log) + f"\n\nPROMPT DIKIRIM:\n{prompt}"
     except Exception as e:
@@ -257,8 +263,8 @@ with gr.Blocks(title="Lucy Studio") as app:
                     g_produk = gr.Image(type="filepath", label="Produk (opsional, dikunci)", height=160)
                     g_prompt = gr.Textbox(lines=4, label="Permintaan (boleh bahasa Indonesia)",
                                           placeholder="selfie jalan di Bandung, senyum santai")
-                    gr.Markdown("<small>Kunci identitas otomatis ditempel di depan prompt: <i>Indonesian woman from Bandung, face exactly as in "
-                                "reference image, do not reinterpret as Korean / Chinese / Japanese ...</i> — tidak perlu diketik. Prompt dipakai langsung (tanpa diterjemahkan AI).</small>")
+                    gr.Markdown("<small>Otomatis ditempel: blok identitas Sheet 1 MASTER (umur 24-26, tanpa keriput) + cahaya lembut. "
+                                "Wajah selalu dari master/depan. Prompt dipakai langsung, tanpa diterjemahkan AI.</small>")
                     with gr.Row():
                         g_pose = gr.Dropdown(E.POSE_LABEL, value=E.POSE_LABEL[0], label="Gambar dasar (pose dari sheet)")
                         g_rasio = gr.Dropdown(["Ikuti gambar dasar"] + list(RASIO), value="Ikuti gambar dasar", label="Rasio")
@@ -267,7 +273,7 @@ with gr.Blocks(title="Lucy Studio") as app:
                         g_den = gr.Slider(0.5, 1.0, 1.0, step=0.05, label="Denoise")
                     with gr.Row():
                         g_jml = gr.Slider(1, 4, 1, step=1, label="Jumlah")
-                        g_kunci = gr.Checkbox(False, label="Kunci wajah tambahan (hanya pose depan)")
+                        g_draft = gr.Checkbox(True, label="Mode DRAFT (512x768, 10 steps) — hemat pod")
                     b_g = gr.Button("✨ Buat gambar", variant="primary")
                 with gr.Column(scale=3, elem_classes="kartu"):
                     g_gal = gr.Gallery(label=f"Hasil — LOLOS ≥ {AMBANG} bisa jadi frame video, GAGAL tidak bisa. Klik untuk memilih", columns=2, height=560, object_fit="contain")
@@ -295,8 +301,8 @@ with gr.Blocks(title="Lucy Studio") as app:
                             v_prompt = gr.Textbox(lines=3, label="Gerakan (boleh bahasa Indonesia)", placeholder="Lucy senyum ke kamera lalu merapikan rambut")
                             v_neg = gr.Textbox(lines=2, label="Negative prompt (opsional)", placeholder="face changing, hair color changing, camera shake")
                             with gr.Row():
-                                v_detik = gr.Slider(2, 5, 5, step=1, label="Durasi (detik)")
-                                v_halus = gr.Checkbox(True, label="Halus 32 fps")
+                                v_detik = gr.Number(5, label="Durasi (preset 5 detik)", interactive=False)
+                                v_halus = gr.Checkbox(True, label="32 fps (preset)", interactive=False)
                                 v_perjelas = gr.Checkbox(False, visible=False)
                             b_v = gr.Button("🎬 Buat video", variant="primary")
                         with gr.Column(scale=3, elem_classes="kartu"):
@@ -317,8 +323,8 @@ with gr.Blocks(title="Lucy Studio") as app:
                                 sb_inputs += [a_img, a_txt, a_end]
                     with gr.Row():
                         sb_produk = gr.Image(type="filepath", label="Produk (opsional)", height=120)
-                        sb_detik = gr.Slider(2, 5, 4, step=1, label="Durasi per adegan")
-                        sb_halus = gr.Checkbox(True, label="Halus 32 fps")
+                        sb_detik = gr.Number(5, label="Durasi per adegan (preset 5 detik)", interactive=False)
+                        sb_halus = gr.Checkbox(True, label="32 fps (preset)", interactive=False)
                         sb_perjelas = gr.Checkbox(False, visible=False)
                     b_sb = gr.Button("🎬 Buat storyboard", variant="primary")
                     with gr.Row():
@@ -336,7 +342,7 @@ with gr.Blocks(title="Lucy Studio") as app:
     b_ksimpan.click(k_simpan, [k_nama, k_anchor, k_badan, k_cat], [gal_k, dd_k, g_kar, t_k])
     b_lihat.click(k_lihat, [dd_k], [img_sheet, txt_ident])
     b_ta.click(k_turnaround, [dd_k, n_coba], [img_sheet, log_ta])
-    b_g.click(g_buat, [hemat, g_kar, g_produk, g_prompt, g_pose, g_rasio, g_jml, g_kunci, g_cfg, g_den], [g_gal, g_daftar, g_info])
+    b_g.click(g_buat, [hemat, g_kar, g_produk, g_prompt, g_pose, g_rasio, g_jml, g_draft, g_cfg, g_den], [g_gal, g_daftar, g_info])
     hemat.change(lambda h: (gr.update(interactive=not h, value="⛔ Mode Hemat aktif — upload gambar Copilot di tab Video" if h else "✨ Buat gambar"),
                             "**Mode Hemat ON**: tab Gambar dimatikan. Upload gambar dari Copilot di tab 🎞️ Video → frame awal/akhir → Buat video." if h else ""),
                  [hemat], [b_g, hemat_info])
