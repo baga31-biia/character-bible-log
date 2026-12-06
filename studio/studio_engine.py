@@ -265,8 +265,7 @@ def simpan_karakter(nama, anchor, badan=None, catatan="", kunci="", negatif=""):
     Image.open(anchor).convert("RGB").save(f"{d}/anchor.png")
     if badan:
         Image.open(badan).convert("RGB").save(f"{d}/badan.png")
-    identitas = deskripsi(f"{d}/anchor.png", "orang")
-    prof = {"nama": nama, "identitas": identitas + (f"\nNOTES: {catatan}" if catatan else ""), "catatan": catatan,
+    prof = {"nama": nama, "identitas": (f"DEFAULT OUTFIT: {catatan}" if catatan else ""), "catatan": catatan,
             "badan": bool(badan), "kunci": kunci, "negatif": negatif, "dibuat": time.strftime("%Y-%m-%d %H:%M")}
     json.dump(prof, open(f"{d}/profil.json", "w"), indent=1, ensure_ascii=False)
     return prof
@@ -363,8 +362,30 @@ def muat_paket(zp):
 import threading
 JOB = threading.Lock()          # satu job GPU dalam satu waktu (gambar / video / turnaround)
 
+FOLDER_MODEL = ["/ComfyUI/models", "/root/models", "/workspace/models"]
+
+def buang_cache_file():
+    """Buang cache file model dari RAM (posix_fadvise DONTNEED). Aman: file di disk tidak tersentuh,
+    hanya salinan cache di RAM yang dilepas. Return GB cache sebelum -> sesudah."""
+    def cache_gb():
+        try:
+            return int([l for l in open("/sys/fs/cgroup/memory.stat") if l.startswith("file ")][0].split()[1]) / 1e9
+        except Exception:
+            return -1
+    a = cache_gb()
+    for root in FOLDER_MODEL:
+        for dp, _, fs in os.walk(root, followlinks=True):
+            for fn in fs:
+                if fn.endswith((".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".onnx")):
+                    try:
+                        fd = os.open(os.path.join(dp, fn), os.O_RDONLY)
+                        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED); os.close(fd)
+                    except Exception:
+                        pass
+    return a, cache_gb()
+
 def bebaskan():
-    """Setelah tiap job: lepas model ComfyUI dari VRAM+RAM, lepas VLM, bersihkan cache."""
+    """Setelah tiap job: lepas model ComfyUI dari VRAM+RAM, lepas VLM, buang cache file model."""
     try:
         req = urllib.request.Request(f"{API}/free", data=json.dumps({"unload_models": True, "free_memory": True}).encode(),
                                      headers={"Content-Type": "application/json"})
@@ -372,6 +393,9 @@ def bebaskan():
     except Exception as e:
         print("free gagal:", e)
     lepas_vlm()
+    time.sleep(1)
+    a, b = buang_cache_file()
+    print(f"cache file model: {a:.1f} -> {b:.1f} GB", flush=True)
 
 IDENTITAS_TETAP = ("Indonesian woman from Bandung, face exactly as in reference image, do not reinterpret as Korean / Chinese / "
                    "Japanese, do not change eyes, eyebrows, nose, lips, face shape. Natural skin with visible pores.")
@@ -403,7 +427,7 @@ def pilih_base(dir_kar, permintaan, paksa="Otomatis (dari prompt)"):
             print(f"sheet {pola} tidak ada, pakai anchor")
     return "anchor", anchor, True
 
-def edit_ref(base, refs, prompt, w, h, cfg=1.0, steps=20, denoise=0.75, seed=None, prefix="gambar", lightning=True):
+def edit_ref(base, refs, prompt, w, h, cfg=1.5, steps=20, denoise=1.0, seed=None, prefix="gambar", lightning=True):
     """Qwen-Image-Edit-2511: image1 = base (juga jadi latent awal, denoise<1), image2.. = referensi. Tanpa negative prompt."""
     wf = json.load(open(TEMPLATE))
     for k in ("189", "103", "14", "166", "191"):
@@ -418,8 +442,12 @@ def edit_ref(base, refs, prompt, w, h, cfg=1.0, steps=20, denoise=0.75, seed=Non
     wf["192"]["inputs"].update({"seed": sd, "cfg": cfg, "steps": steps, "denoise": denoise, "latent_image": ["601", 0]})
     # base -> ukuran target (crop tengah) -> VAEEncode = latent awal
     wf["600"] = {"class_type": "LoadImage", "inputs": {"image": ke_input(base)}}
-    wf["602"] = {"class_type": "ImageScale", "inputs": {"image": ["600", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
-    wf["601"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["602", 0], "vae": ["123", 0]}}
+    if denoise >= 1.0:   # dibuat dari nol: gambar dasar hanya acuan pose (image 1), latent kosong
+        wf["602"] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": ["600", 0], "upscale_method": "lanczos", "megapixels": 1.0}}
+        wf["601"] = {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}}
+    else:
+        wf["602"] = {"class_type": "ImageScale", "inputs": {"image": ["600", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
+        wf["601"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["602", 0], "vae": ["123", 0]}}
     wf["179"]["inputs"]["image1"] = ["602", 0]
     for i, r in enumerate(refs, 2):
         wf[f"6{i}0"] = {"class_type": "LoadImage", "inputs": {"image": ke_input(r)}}
@@ -460,6 +488,21 @@ def adegan_inggris(permintaan):
               "that phone or photographer. 30-70 words, no lists.", f"USER REQUEST (may be Indonesian): {permintaan}\nInstruction:", maks=160)
     return bersihkan(t)
 
+KUNCI_VIDEO = ("Her face, hair color and hair style, and clothes stay exactly the same as in the first frame; consistent lighting. "
+               "Normal real-time speed, natural blinking.")
+
+# target per pose (ke acuan yang sesuai)
+TARGET = {"anchor": 0.85, "kiri90": 0.60, "kanan90": 0.60, "selfie": 0.60, "pegang_produk": 0.60,
+          "jalan": 0.60, "duduk": 0.60, "fullbody": 0.60}
+
+def nilai(path, pose, base, anchor):
+    """Return (skor, acuan, target, ada_wajah). kiri90/kanan90 dibandingkan ke foto sheet-nya sendiri."""
+    if pose == "belakang":
+        return None, "-", None, False
+    acuan = base if pose in ("kiri90", "kanan90") else anchor
+    return skor(path, emb(acuan)), os.path.basename(acuan), TARGET.get(pose, 0.75), True
+
 def bersihkan(t):
+    t = re.sub(r"\bLucy\b", "the woman", t)
     t = re.sub(r"\b(perfect|flawless|smooth|porcelain|airbrushed)\s+skin\b", "natural skin with visible pores", t, flags=re.I)
     return re.sub(r"\b(perfect|flawless)\b", "", t, flags=re.I)

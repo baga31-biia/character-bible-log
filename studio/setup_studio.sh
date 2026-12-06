@@ -16,7 +16,7 @@ log "1/5 Paket Python"
 pip install -q gradio insightface onnxruntime-gpu "transformers>=4.49" accelerate qwen-vl-utils >/dev/null 2>&1 || true
 log "2/5 Restart ComfyUI tanpa sage attention"
 pkill -f 'ComfyUI/main.py'; sleep 4
-(cd / && nohup python3 $C/main.py --listen --enable-cors-header '*' > /root/comfy.log 2>&1 &)
+(cd / && nohup python3 $C/main.py --listen --enable-cors-header '*' --disable-pinned-memory --cache-none > /root/comfy.log 2>&1 &)
 log "3/5 Model video Wan 2.2 I2V 14B (fp8) + Lightning"
 R=$HF/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files
 dl $R/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors $M/diffusion_models &
